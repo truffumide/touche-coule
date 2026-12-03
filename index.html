@@ -166,7 +166,7 @@
 
 <body>
     <main>
-        <h1>⚓ Touché-coulé</h1>
+        <h1>⚓ 🏴‍☠ Touché-coulé 🏴‍☠𖦏</h1>
         <div id="lobby" class="card">
             <div>Les deux joueurs saisissent le même code de partie.</div>
             <div class="row"><input id="code" maxlength="12" autocapitalize="none" aria-label="Code de partie"><button
@@ -183,7 +183,7 @@
         </div>
     </main>
     <script>
-        const N = 8, FLEET = [4, 3, 3, 2, 2];
+        const N = 8, FLEET = [5, 4, 3, 2, 2];
         let lost = false, pending = null, lastRes = null, me = null, hostId = "", wl = null, pl = 0, horiz = true, conn = null, host = false, phase = "lobby", turn = false, meReady = false, oppReady = false, ships, hits, enemy, last = "";
         const $ = i => document.getElementById(i);
         $("code").value = Math.random().toString(36).slice(2, 6);
