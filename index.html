@@ -37,20 +37,31 @@ button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
 </main>
 <script>
 const N=8,FLEET=[4,3,3,2,2];
-let conn=null,host=false,phase="lobby",turn=false,meReady=false,oppReady=false,ships,hits,enemy,last="";
+let pl=0,horiz=true,conn=null,host=false,phase="lobby",turn=false,meReady=false,oppReady=false,ships,hits,enemy,last="";
 const $=i=>document.getElementById(i);
 $("code").value=Math.random().toString(36).slice(2,6);
 function mk(v){return Array.from({length:N},()=>Array(N).fill(v))}
+function reset(){ships=mk(-1);hits=mk(false);enemy=mk(0);pl=0}
 function layout(){
-  ships=mk(-1);hits=mk(false);enemy=mk(0);
+  reset();pl=FLEET.length;
   FLEET.forEach((len,i)=>{for(;;){
     const h=Math.random()<.5,r=Math.floor(Math.random()*(h?N:N-len+1)),c=Math.floor(Math.random()*(h?N-len+1:N));
     let ok=true;for(let k=0;k<len;k++)if(ships[r+(h?0:k)][c+(h?k:0)]>=0)ok=false;
     if(!ok)continue;for(let k=0;k<len;k++)ships[r+(h?0:k)][c+(h?k:0)]=i;break;}});
 }
+function put(r,c){
+  if(phase!=="place"||pl>=FLEET.length)return;
+  const cs=[];for(let k=0;k<FLEET[pl];k++)cs.push([r+(horiz?0:k),c+(horiz?k:0)]);
+  if(cs.some(([a,b])=>a>=N||b>=N||ships[a][b]>=0)){last="Emplacement impossible ici.";render();return}
+  cs.forEach(([a,b])=>{ships[a][b]=pl});pl++;last="";render();
+}
+function undo(){
+  if(pl<1)return;pl--;
+  ships.forEach(row=>row.forEach((v,j)=>{if(v===pl)row[j]=-1}));last="";render();
+}
 function send(d){if(conn&&conn.open)conn.send(d)}
 function status(){
-  if(phase==="place")return "Ta flotte est placée au hasard. Mélange si tu veux, puis « Prêt ».";
+  if(phase==="place")return pl<FLEET.length?(last?last+" ":"")+"Place ton bateau de "+FLEET[pl]+" cases : touche la case de départ ("+(horiz?"vers la droite":"vers le bas")+").":"Flotte prête. Touche « Prêt » (ou « Annuler » pour modifier).";
   if(phase==="wait")return "Prêt ! En attente de l’autre joueur…";
   if(phase==="play")return (last?last+" — ":"")+(turn?"À toi de tirer !":"L’adversaire vise…");
   return last;
@@ -58,8 +69,8 @@ function status(){
 function acts(){
   const a=$("act");a.innerHTML="";
   const b=(t,f,p)=>{const e=document.createElement("button");e.textContent=t;if(p)e.className="p";e.onclick=f;a.appendChild(e)};
-  if(phase==="place"){b("Mélanger",()=>{layout();render()});b("Prêt",()=>{phase="wait";meReady=true;send({k:"ready"});check();render()},1)}
-  if(phase==="over")b("Rejouer",()=>{last="";layout();phase="place";render()},1);
+  if(phase==="place"){if(pl<FLEET.length)b(horiz?"↔ Horizontal":"↕ Vertical",()=>{horiz=!horiz;render()});if(pl>0)b("Annuler",undo);b("Hasard",()=>{layout();render()});if(pl===FLEET.length)b("Prêt",()=>{phase="wait";meReady=true;send({k:"ready"});check();render()},1)}
+  if(phase==="over")b("Rejouer",()=>{last="";reset();phase="place";render()},1);
 }
 function render(){
   $("st").textContent=status();acts();
@@ -74,8 +85,9 @@ function render(){
   }
   const mg=$("mg");mg.innerHTML="";
   for(let r=0;r<N;r++)for(let c=0;c<N;c++){
-    const e=document.createElement("div"),s=ships[r][c]>=0,h=hits[r][c];
+    const pk=phase==="place"&&pl<FLEET.length,e=document.createElement(pk?"button":"div"),s=ships[r][c]>=0,h=hits[r][c];
     e.className=s?(h?"h":"s"):(h?"x":"");if(h)e.textContent=s?"✕":"•";
+    if(pk){e.setAttribute("aria-label","Placer en "+"ABCDEFGH"[c]+(r+1));e.onclick=()=>put(r,c)}
     mg.appendChild(e);
   }
 }
@@ -112,7 +124,7 @@ function onData(d){
 }
 function wire(c){
   conn=c;
-  const go=()=>{$("lobby").hidden=true;$("game").hidden=false;layout();phase="place";render()};
+  const go=()=>{$("lobby").hidden=true;$("game").hidden=false;reset();phase="place";render()};
   c.open?go():c.on("open",go);
   c.on("data",onData);
   c.on("close",()=>{if(phase!=="lobby"){phase="over";last="L’adversaire est parti.";render()}});
@@ -132,5 +144,5 @@ function start(code){
   });
 }
 $("join").onclick=()=>{const c=$("code").value.trim();if(c)start(c)};
-layout();
+reset();
 </script></body></html>
