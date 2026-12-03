@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Touché-coulé</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#f4f6fa;--fg:#14202e;--card:#fff;--water:#cfe3f5;--ship:#5b6b7f;--hit:#e04a3a;--miss:#8aa2ba;--acc:#1f6feb;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1722;--fg:#e8eef6;--card:#182333;--water:#1d3350;--ship:#8497ad;--hit:#ff6b5b;--miss:#4a617a;--acc:#4c9aff}}
+:root[data-theme="dark"]{--bg:#0f1722;--fg:#e8eef6;--card:#182333;--water:#1d3350;--ship:#8497ad;--hit:#ff6b5b;--miss:#4a617a;--acc:#4c9aff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif}
+main{max-width:460px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:0 0 12px}
+h2{font-size:14px;margin:14px 0 6px;opacity:.7;font-weight:600}
+.card{background:var(--card);border-radius:14px;padding:14px}
+input,button{font:inherit;border-radius:10px;border:1px solid var(--miss);padding:10px 12px;background:var(--card);color:var(--fg)}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.row{display:flex;gap:8px;margin-top:10px}.row input{flex:1;min-width:0}
+#st{font-weight:600;padding:10px 12px;border-radius:10px;background:var(--card);margin-bottom:6px;min-height:44px}
+.g{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;background:var(--bg)}
+.g>*{aspect-ratio:1;background:var(--water);border:0;border-radius:4px;padding:0;display:flex;align-items:center;justify-content:center;font-size:15px;color:#fff}
+.g .s{background:var(--ship)}.g .h{background:var(--hit)}.g .x{background:var(--water);color:var(--miss)}.g .k{background:#222;color:#fff}
+.g button.o{cursor:pointer}
+</style></head><body><main>
+<h1>⚓ Touché-coulé</h1>
+<div id="lobby" class="card">
+  <div>Les deux joueurs saisissent le même code de partie.</div>
+  <div class="row"><input id="code" maxlength="12" autocapitalize="none" aria-label="Code de partie"><button class="p" id="join">Rejoindre</button></div>
+  <div id="err" style="margin-top:8px"></div>
+</div>
+<div id="game" hidden>
+  <div id="st"></div>
+  <div class="row" id="act" style="margin:0 0 6px"></div>
+  <h2>Flotte adverse (touche pour tirer)</h2><div class="g" id="eg"></div>
+  <h2>Ta flotte</h2><div class="g" id="mg"></div>
+</div>
+</main>
+<script>
+const N=8,FLEET=[4,3,3,2,2];
+let conn=null,host=false,phase="lobby",turn=false,meReady=false,oppReady=false,ships,hits,enemy,last="";
+const $=i=>document.getElementById(i);
+$("code").value=Math.random().toString(36).slice(2,6);
+function mk(v){return Array.from({length:N},()=>Array(N).fill(v))}
+function layout(){
+  ships=mk(-1);hits=mk(false);enemy=mk(0);
+  FLEET.forEach((len,i)=>{for(;;){
+    const h=Math.random()<.5,r=Math.floor(Math.random()*(h?N:N-len+1)),c=Math.floor(Math.random()*(h?N-len+1:N));
+    let ok=true;for(let k=0;k<len;k++)if(ships[r+(h?0:k)][c+(h?k:0)]>=0)ok=false;
+    if(!ok)continue;for(let k=0;k<len;k++)ships[r+(h?0:k)][c+(h?k:0)]=i;break;}});
+}
+function send(d){if(conn&&conn.open)conn.send(d)}
+function status(){
+  if(phase==="place")return "Ta flotte est placée au hasard. Mélange si tu veux, puis « Prêt ».";
+  if(phase==="wait")return "Prêt ! En attente de l’autre joueur…";
+  if(phase==="play")return (last?last+" — ":"")+(turn?"À toi de tirer !":"L’adversaire vise…");
+  return last;
+}
+function acts(){
+  const a=$("act");a.innerHTML="";
+  const b=(t,f,p)=>{const e=document.createElement("button");e.textContent=t;if(p)e.className="p";e.onclick=f;a.appendChild(e)};
+  if(phase==="place"){b("Mélanger",()=>{layout();render()});b("Prêt",()=>{phase="wait";meReady=true;send({k:"ready"});check();render()},1)}
+  if(phase==="over")b("Rejouer",()=>{last="";layout();phase="place";render()},1);
+}
+function render(){
+  $("st").textContent=status();acts();
+  const eg=$("eg");eg.innerHTML="";
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    const v=enemy[r][c],e=document.createElement(v||phase!=="play"||!turn?"div":"button");
+    if(v===1){e.className="x";e.textContent="•"}
+    if(v===2){e.className="h";e.textContent="✕"}
+    if(v===3){e.className="k";e.textContent="✕"}
+    if(!v&&e.tagName==="BUTTON"){e.className="o";e.setAttribute("aria-label","Tirer en "+"ABCDEFGH"[c]+(r+1));e.onclick=()=>fire(r,c)}
+    eg.appendChild(e);
+  }
+  const mg=$("mg");mg.innerHTML="";
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    const e=document.createElement("div"),s=ships[r][c]>=0,h=hits[r][c];
+    e.className=s?(h?"h":"s"):(h?"x":"");if(h)e.textContent=s?"✕":"•";
+    mg.appendChild(e);
+  }
+}
+function fire(r,c){
+  if(phase!=="play"||!turn||enemy[r][c])return;
+  turn=false;enemy[r][c]=-1;send({k:"shot",r,c});render();
+}
+function incoming(r,c){
+  if(phase!=="play"||turn||hits[r][c])return;
+  hits[r][c]=true;const id=ships[r][c],hit=id>=0;let sunk=null;
+  if(hit){const cs=[];ships.forEach((row,a)=>row.forEach((v,b)=>{if(v===id)cs.push([a,b])}));if(cs.every(([a,b])=>hits[a][b]))sunk=cs}
+  const over=ships.every((row,a)=>row.every((v,b)=>v<0||hits[a][b]));
+  send({k:"res",r,c,hit,sunk,over});
+  last="Il tire en "+"ABCDEFGH"[c]+(r+1)+" : "+(sunk?"coulé":hit?"touché":"à l’eau");
+  if(over){phase="over";last="Perdu… toute ta flotte est coulée."}else turn=true;
+  render();
+}
+function result(d){
+  if(phase!=="play")return;
+  enemy[d.r][d.c]=d.hit?2:1;
+  if(d.sunk)d.sunk.forEach(([a,b])=>{enemy[a][b]=3});
+  last="Ton tir : "+(d.sunk?"coulé !":d.hit?"touché !":"à l’eau");
+  if(d.over){phase="over";last="Gagné ! 🎉 Flotte adverse coulée."}
+  render();
+}
+function check(){
+  if(phase==="wait"&&meReady&&oppReady){meReady=oppReady=false;phase="play";turn=host;last="";render()}
+}
+function onData(d){
+  if(!d)return;
+  if(d.k==="ready"){oppReady=true;check()}
+  if(d.k==="shot")incoming(d.r,d.c);
+  if(d.k==="res")result(d);
+}
+function wire(c){
+  conn=c;
+  const go=()=>{$("lobby").hidden=true;$("game").hidden=false;layout();phase="place";render()};
+  c.open?go():c.on("open",go);
+  c.on("data",onData);
+  c.on("close",()=>{if(phase!=="lobby"){phase="over";last="L’adversaire est parti.";render()}});
+}
+function start(code){
+  const id="bnshot-"+code.toLowerCase().replace(/[^a-z0-9]/g,""),err=$("err");
+  err.textContent="Connexion…";
+  const p=new Peer(id);
+  p.on("open",()=>{host=true;err.textContent="En attente de l’autre joueur (code : "+code+")…"});
+  p.on("connection",c=>{if(conn){c.close();return}wire(c)});
+  p.on("error",e=>{
+    if(e.type==="unavailable-id"){
+      const g=new Peer();
+      g.on("open",()=>{host=false;wire(g.connect(id))});
+      g.on("error",x=>{err.textContent="Erreur : "+x.type});
+    }else err.textContent="Erreur : "+e.type;
+  });
+}
+$("join").onclick=()=>{const c=$("code").value.trim();if(c)start(c)};
+layout();
+</script></body></html>
