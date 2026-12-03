@@ -184,11 +184,11 @@
     </main>
     <script>
         const N = 8, FLEET = [4, 3, 3, 2, 2];
-        let pl = 0, horiz = true, conn = null, host = false, phase = "lobby", turn = false, meReady = false, oppReady = false, ships, hits, enemy, last = "";
+        let lost = false, pending = null, lastRes = null, me = null, hostId = "", wl = null, pl = 0, horiz = true, conn = null, host = false, phase = "lobby", turn = false, meReady = false, oppReady = false, ships, hits, enemy, last = "";
         const $ = i => document.getElementById(i);
         $("code").value = Math.random().toString(36).slice(2, 6);
         function mk(v) {return Array.from({length: N}, () => Array(N).fill(v))}
-        function reset() {ships = mk(-1); hits = mk(false); enemy = mk(0); pl = 0}
+        function reset() {ships = mk(-1); hits = mk(false); enemy = mk(0); pl = 0; pending = null; lastRes = null}
         function layout() {
             reset(); pl = FLEET.length;
             FLEET.forEach((len, i) => {
@@ -211,6 +211,7 @@
         }
         function send(d) {if (conn && conn.open) conn.send(d)}
         function status() {
+            if (lost) return "Connexion perdue, reconnexion…";
             if (phase === "place") return pl < FLEET.length ? (last ? last + " " : "") + "Place ton bateau de " + FLEET[pl] + " cases : touche la case de départ (" + (horiz ? "vers la droite" : "vers le bas") + ")." : "Flotte prête. Touche « Prêt » (ou « Annuler » pour modifier).";
             if (phase === "wait") return "Prêt ! En attente de l’autre joueur…";
             if (phase === "play") return (last ? last + " — " : "") + (turn ? "À toi de tirer !" : "L’adversaire vise…");
@@ -236,27 +237,28 @@
             const mg = $("mg"); mg.innerHTML = "";
             for (let r = 0; r < N; r++)for (let c = 0; c < N; c++) {
                 const pk = phase === "place" && pl < FLEET.length, e = document.createElement(pk ? "button" : "div"), s = ships[r][c] >= 0, h = hits[r][c];
-                e.className = s ? (h ? "h" : "s") : (h ? "x" : ""); if (h) e.textContent = s ? "✕" : "O";
+                e.className = s ? (h ? "h" : "s") : (h ? "x" : ""); if (h) e.textContent = "O";
                 if (pk) {e.setAttribute("aria-label", "Placer en " + "ABCDEFGH"[c] + (r + 1)); e.onclick = () => put(r, c)}
                 mg.appendChild(e);
             }
         }
         function fire(r, c) {
             if (phase !== "play" || !turn || enemy[r][c]) return;
-            turn = false; enemy[r][c] = -1; send({k: "shot", r, c}); render();
+            turn = false; enemy[r][c] = -1; pending = {r, c}; send({k: "shot", r, c}); render();
         }
         function incoming(r, c) {
             if (phase !== "play" || turn || hits[r][c]) return;
             hits[r][c] = true; const id = ships[r][c], hit = id >= 0; let sunk = null;
             if (hit) {const cs = []; ships.forEach((row, a) => row.forEach((v, b) => {if (v === id) cs.push([a, b])})); if (cs.every(([a, b]) => hits[a][b])) sunk = cs}
             const over = ships.every((row, a) => row.every((v, b) => v < 0 || hits[a][b]));
-            send({k: "res", r, c, hit, sunk, over});
+            lastRes = {k: "res", r, c, hit, sunk, over}; send(lastRes);
             last = "Il tire en " + "ABCDEFGH"[c] + (r + 1) + " : " + (sunk ? "coulé" : hit ? "touché" : "à l’eau");
             if (over) {phase = "over"; last = "Perdu… toute ta flotte est coulée."} else turn = true;
             render();
         }
         function result(d) {
             if (phase !== "play") return;
+            pending = null;
             enemy[d.r][d.c] = d.hit ? 2 : 1;
             if (d.sunk) d.sunk.forEach(([a, b]) => {enemy[a][b] = 3});
             last = "Ton tir : " + (d.sunk ? "coulé !" : d.hit ? "touché !" : "à l’eau");
@@ -268,32 +270,69 @@
         }
         function onData(d) {
             if (!d) return;
-            if (d.k === "ready") {oppReady = true; check()}
-            if (d.k === "shot") incoming(d.r, d.c);
+            if (d.k === "ready") {if (phase === "play") return; oppReady = true; check()}
+            if (d.k === "shot") {
+                if (hits[d.r] && hits[d.r][d.c] && lastRes && lastRes.r === d.r && lastRes.c === d.c) {send(lastRes); return }
+                incoming(d.r, d.c);
+            }
             if (d.k === "res") result(d);
+        }
+        function resync() {
+            if (phase === "wait" || phase === "play") send({k: "ready"});
+            if (phase === "play" && pending) send({k: "shot", r: pending.r, c: pending.c});
+        }
+        function retry() {
+            if (host || !lost || (conn && conn.open)) return;
+            if (me.disconnected && !me.destroyed) me.reconnect();
+            wire(me.connect(hostId));
+            setTimeout(retry, 4000);
         }
         function wire(c) {
             conn = c;
-            const go = () => {$("lobby").hidden = true; $("game").hidden = false; reset(); phase = "place"; render()};
+            const go = () => {
+                if (c !== conn) return;
+                lost = false;
+                if (phase === "lobby") {$("lobby").hidden = true; $("game").hidden = false; reset(); phase = "place"}
+                resync(); render();
+            };
             c.open ? go() : c.on("open", go);
-            c.on("data", onData);
-            c.on("close", () => {if (phase !== "lobby") {phase = "over"; last = "L’adversaire est parti."; render()} });
-        }
-        function start(code) {
-            const id = "bnshot-" + code.toLowerCase().replace(/[^a-z0-9]/g, ""), err = $("err");
-            err.textContent = "Connexion…";
-            const p = new Peer(id);
-            p.on("open", () => {host = true; err.textContent = "En attente de l’autre joueur (code : " + code + ")…"});
-            p.on("connection", c => {if (conn) {c.close(); return } wire(c)});
-            p.on("error", e => {
-                if (e.type === "unavailable-id") {
-                    const g = new Peer();
-                    g.on("open", () => {host = false; wire(g.connect(id))});
-                    g.on("error", x => {err.textContent = "Erreur : " + x.type});
-                } else err.textContent = "Erreur : " + e.type;
+            c.on("data", d => {if (c === conn) onData(d)});
+            c.on("close", () => {
+                if (c !== conn || phase === "lobby") return;
+                lost = true; render();
+                if (!host) setTimeout(retry, 1500);
+                setTimeout(() => {if (lost && c === conn) {lost = false; phase = "over"; last = "L’adversaire a quitté la partie."; render()} }, 40000);
             });
         }
-        $("join").onclick = () => {const c = $("code").value.trim(); if (c) start(c)};
+        async function keepAwake() {try {if (navigator.wakeLock) wl = await navigator.wakeLock.request("screen")} catch (e) { } }
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState !== "visible" || phase === "lobby") return;
+            keepAwake();
+            if (me && me.disconnected && !me.destroyed) me.reconnect();
+            if (lost) retry();
+        });
+        function start(code) {
+            hostId = "bnshot-" + code.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const err = $("err");
+            err.textContent = "Connexion…";
+            const p = new Peer(hostId);
+            p.on("open", () => {host = true; me = p; err.textContent = "En attente de l’autre joueur (code : " + code + ")…"});
+            p.on("connection", c => {
+                if (conn && phase === "lobby") {c.close(); return }
+                const old = conn; wire(c);
+                if (old) try {old.close()} catch (e) { }
+            });
+            p.on("disconnected", () => {if (!p.destroyed) p.reconnect()});
+            p.on("error", e => {
+                if (e.type === "unavailable-id") {
+                    const g = new Peer(); me = g;
+                    g.on("open", () => {host = false; wire(g.connect(hostId))});
+                    g.on("disconnected", () => {if (!g.destroyed) g.reconnect()});
+                    g.on("error", x => {if (phase === "lobby") err.textContent = "Erreur : " + x.type});
+                } else if (phase === "lobby") err.textContent = "Erreur : " + e.type;
+            });
+        }
+        $("join").onclick = () => {const c = $("code").value.trim(); if (c) {keepAwake(); start(c)} };
         reset();
     </script>
 </body>
