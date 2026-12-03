@@ -1,2 +1,2 @@
 # touche-coule
-jeux touché-coulé 
+Simple jeux touché-coulé a deux 
